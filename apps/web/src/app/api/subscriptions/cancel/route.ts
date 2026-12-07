@@ -17,7 +17,7 @@ export async function POST() {
       .from(subscriptions)
       .where(and(
         eq(subscriptions.userId, session.user.id),
-        inArray(subscriptions.status, ["pending", "active", "past_due"]),
+        inArray(subscriptions.status, ["pending", "active", "past_due", "trialing"]),
       ))
       .limit(1)
 
@@ -30,7 +30,14 @@ export async function POST() {
       .set({ status: "canceled", canceledAt: new Date(), updatedAt: new Date() })
       .where(eq(subscriptions.id, sub.id))
 
-    return NextResponse.json({ data: { message: "Suscripción cancelada" } })
+    // El acceso se mantiene hasta currentPeriodEnd (ver lib/subscription.ts) y no se renueva.
+    return NextResponse.json({
+      data: {
+        message: sub.currentPeriodEnd
+          ? `Suscripción cancelada. Mantienes el acceso hasta el ${sub.currentPeriodEnd.toLocaleDateString("es-CO")}.`
+          : "Suscripción cancelada",
+      },
+    })
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 })
   }

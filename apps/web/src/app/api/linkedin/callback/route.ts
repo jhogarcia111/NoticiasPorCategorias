@@ -2,43 +2,37 @@ import { NextRequest, NextResponse } from "next/server"
 import { exchangeCodeForTokens, getLinkedInProfile, saveLinkedInProfile } from "@/services/linkedin-service"
 import { auth } from "@/lib/auth"
 
+const STATE_COOKIE = "li_oauth_state"
+
 export async function GET(request: NextRequest) {
   const code = request.nextUrl.searchParams.get("code")
+  const state = request.nextUrl.searchParams.get("state")
+  const expectedState = request.cookies.get(STATE_COOKIE)?.value
 
-  if (!code) {
-    return NextResponse.json({ error: "No code provided" }, { status: 400 })
+  const done = (result: "success" | "error") => {
+    const response = NextResponse.redirect(new URL(`/dashboard?linkedin=${result}`, request.url))
+    response.cookies.delete(STATE_COOKIE)
+    return response
+  }
+
+  // El state evita que alguien conecte su LinkedIn a la cuenta de otra persona (CSRF).
+  if (!code || !state || !expectedState || state !== expectedState) {
+    return done("error")
   }
 
   try {
     const session = await auth()
     const userId = session?.user?.id
+    if (!userId) return NextResponse.redirect(new URL("/login", request.url))
 
     const tokens = await exchangeCodeForTokens(code)
     const profile = await getLinkedInProfile(tokens.access_token)
+    if (!profile.sub) return done("error")
 
-    if (!profile.sub) {
-      return NextResponse.redirect(new URL("/dashboard?linkedin=error", request.url))
-    }
-
-    if (userId) {
-      await saveLinkedInProfile(profile, tokens, userId)
-    }
-
-    return NextResponse.redirect(new URL("/dashboard?linkedin=success", request.url))
-  } catch (error: any) {
+    await saveLinkedInProfile(profile, tokens, userId)
+    return done("success")
+  } catch (error) {
     console.error("LinkedIn callback error:", error)
-    return NextResponse.redirect(new URL("/dashboard?linkedin=error", request.url))
-  }
-}
-
-export async function POST(request: NextRequest) {
-  try {
-    const { code, userId } = await request.json()
-    const tokens = await exchangeCodeForTokens(code)
-    const profileData = await getLinkedInProfile(tokens.access_token)
-    const saved = await saveLinkedInProfile(profileData, tokens, userId)
-    return NextResponse.json({ data: saved })
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+    return done("error")
   }
 }

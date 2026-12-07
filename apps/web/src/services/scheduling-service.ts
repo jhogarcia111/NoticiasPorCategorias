@@ -3,6 +3,7 @@ import { schedulingConfigs, scheduledPosts } from "@noticias/database"
 import { eq, and, gte, lte, asc } from "drizzle-orm"
 import { postToLinkedIn, uploadImageToLinkedIn } from "@/services/linkedin-service"
 import { recordPostMetricsSnapshot } from "@/services/analytics-service"
+import { checkPostLimit } from "@/lib/check-limit"
 
 export async function getSchedulingConfigs(userId: string) {
   const db = getDb()
@@ -49,6 +50,7 @@ export async function getScheduledPosts(userId: string, filters: any = {}) {
     .orderBy(asc(scheduledPosts.scheduledAt))
 }
 
+/** postData ya viene filtrado y con el perfil verificado (ver api/scheduling). */
 export async function schedulePost(userId: string, postData: any) {
   const db = getDb()
   const linkedinProfileId = postData.linkedinProfileId
@@ -56,12 +58,12 @@ export async function schedulePost(userId: string, postData: any) {
   const [post] = await db
     .insert(scheduledPosts)
     .values({
+      ...postData,
       userId,
-      profileId: postData.profileId ?? linkedinProfileId,
+      profileId: linkedinProfileId,
       linkedinProfileId,
       scheduledTime: scheduledAt,
       timezone: postData.timezone || "America/Bogota",
-      ...postData,
       scheduledAt,
     })
     .returning()
@@ -89,11 +91,12 @@ export async function deleteScheduledPost(postId: number) {
   await db.delete(scheduledPosts).where(eq(scheduledPosts.id, postId))
 }
 
-export async function publishDueScheduledPosts(profileId?: number, maxPosts = 20) {
+export async function publishDueScheduledPosts(profileId?: number, maxPosts = 20, userId?: string) {
   const db = getDb()
   const dueCondition = lte(scheduledPosts.scheduledAt, new Date())
   const conditions = [eq(scheduledPosts.status, "scheduled"), dueCondition]
   if (profileId) conditions.push(eq(scheduledPosts.linkedinProfileId, profileId))
+  if (userId) conditions.push(eq(scheduledPosts.userId, userId))
 
   const duePosts = await db
     .select()
@@ -105,21 +108,42 @@ export async function publishDueScheduledPosts(profileId?: number, maxPosts = 20
   return publishPosts(duePosts)
 }
 
-export async function publishScheduledPostById(postId: number) {
+export async function publishScheduledPostById(postId: number, userId?: string) {
   const db = getDb()
+  const conditions = [eq(scheduledPosts.id, postId), eq(scheduledPosts.status, "scheduled")]
+  if (userId) conditions.push(eq(scheduledPosts.userId, userId))
   const [post] = await db
     .select()
     .from(scheduledPosts)
-    .where(and(eq(scheduledPosts.id, postId), eq(scheduledPosts.status, "scheduled")))
+    .where(and(...conditions))
     .limit(1)
   if (!post) throw new Error("Post programado no encontrado")
   const results = await publishPosts([post])
-  return results[0]
+  return results[0] ?? { id: postId, status: "skipped", error: "El post ya se está publicando" }
 }
 
 async function publishPosts(posts: any[]) {
   const results: any[] = []
+  const db = getDb()
   for (const post of posts) {
+    // Reserva el post (scheduled -> retrying) para que dos ejecuciones simultáneas no lo publiquen dos veces.
+    const [claimed] = await db
+      .update(scheduledPosts)
+      .set({ status: "retrying", updatedAt: new Date() })
+      .where(and(eq(scheduledPosts.id, post.id), eq(scheduledPosts.status, "scheduled")))
+      .returning({ id: scheduledPosts.id })
+    if (!claimed) continue
+
+    // El límite del plan se revisa también al publicar (no solo al programar).
+    if (post.userId) {
+      const limit = await checkPostLimit(post.userId)
+      if (!limit.allowed) {
+        await updateScheduledPost(post.id, { status: "failed", errorMessage: limit.message })
+        results.push({ id: post.id, status: "failed", error: limit.message })
+        continue
+      }
+    }
+
     try {
       const pid = post.linkedinProfileId ?? post.profileId
       let imageUrn: string | null = null

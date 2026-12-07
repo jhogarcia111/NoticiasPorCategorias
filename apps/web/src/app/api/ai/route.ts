@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server"
+import { rateLimit, LIMITS } from "@/lib/rate-limit"
+import { HttpError } from "@/lib/http-error"
 import {
   generateNewsSummary,
   generateLinkedInPost,
@@ -21,6 +23,7 @@ export async function POST(request: Request) {
     const session = await auth()
     const userId = session?.user?.id
     if (!userId) return NextResponse.json({ error: "No autenticado" }, { status: 401 })
+    await rateLimit(`ai:${userId}`, LIMITS.ai.limit, LIMITS.ai.window)
 
     const body = await request.json()
     const { type } = body
@@ -104,6 +107,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "Invalid type" }, { status: 400 })
     }
   } catch (error: any) {
+    if (error instanceof HttpError) return NextResponse.json({ error: error.message }, { status: error.status })
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
 }

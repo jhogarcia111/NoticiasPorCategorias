@@ -1,13 +1,13 @@
 import { getDb } from "@/lib/db"
 import { linkedinProfiles } from "@noticias/database"
 import { eq, and } from "drizzle-orm"
+import { encryptToken, decryptToken } from "@/lib/token-crypto"
 
 const LINKEDIN_CLIENT_ID = process.env.VITE_LINKEDIN_CLIENT_ID || process.env.NEXT_PUBLIC_LINKEDIN_CLIENT_ID || ""
 const LINKEDIN_CLIENT_SECRET = process.env.VITE_LINKEDIN_CLIENT_SECRET || process.env.LINKEDIN_CLIENT_SECRET || ""
 const LINKEDIN_REDIRECT_URI = process.env.VITE_LINKEDIN_REDIRECT_URI || process.env.NEXT_PUBLIC_LINKEDIN_REDIRECT_URI || ""
 
-export function getLinkedInAuthUrl() {
-  const state = Math.random().toString(36).substring(7)
+export function getLinkedInAuthUrl(state: string) {
   const scope = "openid,profile,email,w_member_social"
 
   const params = new URLSearchParams({
@@ -58,8 +58,8 @@ export async function saveLinkedInProfile(profileData: any, tokens: any, userId:
       lastName: profileData.family_name,
       email: profileData.email,
       profilePictureUrl: profileData.picture,
-      accessToken: tokens.access_token,
-      refreshToken: tokens.refresh_token,
+      accessToken: encryptToken(tokens.access_token),
+      refreshToken: encryptToken(tokens.refresh_token),
       tokenExpiresAt: tokens.expires_in
         ? new Date(Date.now() + tokens.expires_in * 1000)
         : null,
@@ -73,8 +73,8 @@ export async function saveLinkedInProfile(profileData: any, tokens: any, userId:
         lastName: profileData.family_name,
         email: profileData.email,
         profilePictureUrl: profileData.picture,
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token,
+        accessToken: encryptToken(tokens.access_token),
+        refreshToken: encryptToken(tokens.refresh_token),
         tokenExpiresAt: tokens.expires_in
           ? new Date(Date.now() + tokens.expires_in * 1000)
           : null,
@@ -126,7 +126,7 @@ export async function getLinkedInOrganizations(accessToken: string) {
 
 export async function saveLinkedInOrganization(
   org: { urn: string; id: string; name: string; logoUrl?: string | null },
-  tokens: any,
+  person: { accessToken: string; refreshToken: string | null; tokenExpiresAt: Date | null },
   userId: string,
 ) {
   const db = getDb()
@@ -139,11 +139,10 @@ export async function saveLinkedInOrganization(
       lastName: null,
       profileName: org.name,
       profilePictureUrl: org.logoUrl || null,
-      accessToken: tokens.access_token,
-      refreshToken: tokens.refresh_token,
-      tokenExpiresAt: tokens.expires_in
-        ? new Date(Date.now() + tokens.expires_in * 1000)
-        : null,
+      // La página de empresa publica con el token del perfil personal que la administra.
+      accessToken: encryptToken(person.accessToken),
+      refreshToken: encryptToken(person.refreshToken),
+      tokenExpiresAt: person.tokenExpiresAt,
       profileType: "company",
       isActive: true,
       isPrimary: false,
@@ -154,11 +153,9 @@ export async function saveLinkedInOrganization(
         firstName: org.name,
         profileName: org.name,
         profilePictureUrl: org.logoUrl || null,
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token,
-        tokenExpiresAt: tokens.expires_in
-          ? new Date(Date.now() + tokens.expires_in * 1000)
-          : null,
+        accessToken: encryptToken(person.accessToken),
+        refreshToken: encryptToken(person.refreshToken),
+        tokenExpiresAt: person.tokenExpiresAt,
         isActive: true,
         updatedAt: new Date(),
       },
@@ -193,7 +190,7 @@ export async function uploadImageToLinkedIn(profileId: number, imageUrlOrBase64:
   const registerResp = await fetch("https://api.linkedin.com/rest/images?action=initializeUpload", {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${profile.accessToken}`,
+      Authorization: `Bearer ${decryptToken(profile.accessToken)}`,
       "Content-Type": "application/json",
       "X-Restli-Protocol-Version": "2.0.0",
       "Linkedin-Version": "202607",
@@ -236,7 +233,7 @@ export async function uploadImageToLinkedIn(profileId: number, imageUrlOrBase64:
     throw new Error(msg)
   }
 
-  await waitForImageAvailable(profile.accessToken, assetUrn)
+  await waitForImageAvailable(decryptToken(profile.accessToken), assetUrn)
 
   return assetUrn
 }
@@ -327,7 +324,7 @@ export async function postToLinkedIn(
   const response = await fetch("https://api.linkedin.com/rest/posts", {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${profile.accessToken}`,
+      Authorization: `Bearer ${decryptToken(profile.accessToken)}`,
       "Content-Type": "application/json",
       "X-Restli-Protocol-Version": "2.0.0",
       "Linkedin-Version": "202607",
@@ -362,10 +359,10 @@ export async function getLinkedInProfiles(userId: string) {
     .orderBy(linkedinProfiles.isPrimary)
 }
 
-export async function disconnectLinkedInProfile(profileId: number) {
+export async function disconnectLinkedInProfile(profileId: number, userId: string) {
   const db = getDb()
   await db
     .update(linkedinProfiles)
     .set({ isActive: false })
-    .where(eq(linkedinProfiles.id, profileId))
+    .where(and(eq(linkedinProfiles.id, profileId), eq(linkedinProfiles.userId, userId)))
 }

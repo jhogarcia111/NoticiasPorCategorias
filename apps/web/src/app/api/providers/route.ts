@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server"
+import { rateLimit, LIMITS } from "@/lib/rate-limit"
+import { HttpError } from "@/lib/http-error"
 import { getDb } from "@/lib/db"
 import { categories } from "@noticias/database"
 import { eq } from "drizzle-orm"
@@ -17,6 +19,7 @@ export async function POST(request: Request) {
     const session = await auth()
     const userId = session?.user?.id
     if (!userId) return NextResponse.json({ error: "No autenticado" }, { status: 401 })
+    await rateLimit(`fetch:${userId}`, LIMITS.fetchUrl.limit, LIMITS.fetchUrl.window)
 
     const { source, categoryId, query, url, niche, limit } = await request.json().catch(() => ({}))
     if (!source || !["scientific", "patents", "url"].includes(source)) {
@@ -84,6 +87,7 @@ export async function POST(request: Request) {
       },
     })
   } catch (error: any) {
+    if (error instanceof HttpError) return NextResponse.json({ error: error.message }, { status: error.status })
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
 }

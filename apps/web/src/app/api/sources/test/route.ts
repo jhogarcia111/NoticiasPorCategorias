@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server"
+import { rateLimit, LIMITS } from "@/lib/rate-limit"
+import { requireUser, HttpError } from "@/lib/api-auth"
+import { safeFetch } from "@/lib/safe-url"
 
 function stripCDATA(text: string) {
   return text.replace(/<!\[CDATA\[([^\]]*)\]\]>/g, "$1")
@@ -15,7 +18,7 @@ function extractTagContent(xml: string, tagName: string): string[] {
 }
 
 async function testRSSFeed(url: string) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(15000) })
+  const { res } = await safeFetch(url, { signal: AbortSignal.timeout(15000) })
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`)
   const contentType = res.headers.get("content-type") || ""
   if (!contentType.includes("xml") && !contentType.includes("rss") && !contentType.includes("atom") && !contentType.includes("text/plain") && !contentType.includes("application/octet-stream") && !contentType.includes("text/html")) {
@@ -31,11 +34,14 @@ async function testRSSFeed(url: string) {
 
 export async function POST(request: Request) {
   try {
+    const user = await requireUser()
+    await rateLimit(`fetch:${user.id}`, LIMITS.fetchUrl.limit, LIMITS.fetchUrl.window)
     const { url } = await request.json()
     if (!url) return NextResponse.json({ error: "url required" }, { status: 400 })
     const result = await testRSSFeed(url)
     return NextResponse.json({ data: result })
   } catch (error: any) {
+    if (error instanceof HttpError) return NextResponse.json({ error: error.message }, { status: error.status })
     return NextResponse.json({ error: error.message }, { status: 400 })
   }
 }

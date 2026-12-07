@@ -1,25 +1,35 @@
 import { NextResponse } from "next/server"
 import { getDb, newsSources, news } from "@noticias/database"
 import { and, eq, desc, sql } from "drizzle-orm"
-import { auth } from "@/lib/auth"
+import { requireUser, requireAdmin, apiError } from "@/lib/api-auth"
+import { assertPublicHttpUrl } from "@/lib/safe-url"
+
+/**
+ * Las fuentes son compartidas por todos los usuarios y no tienen dueño en la base de datos:
+ * cualquier usuario con sesión puede agregar una; editarlas o borrarlas es solo para administradores.
+ */
+const EDITABLE_FIELDS = ["name", "url", "type", "categoryId", "language", "isActive", "fetchIntervalMinutes"] as const
 
 export async function GET() {
   try {
+    await requireUser()
     const db = getDb()
     const data = await db.select().from(newsSources).orderBy(desc(newsSources.createdAt))
     return NextResponse.json({ data })
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+  } catch (error) {
+    return apiError(error)
   }
 }
 
 export async function POST(request: Request) {
   try {
+    await requireUser()
     const body = await request.json()
     const { name, url, type, categoryId, language, fetchIntervalMinutes } = body
     if (!name || !url) {
       return NextResponse.json({ error: "name and url required" }, { status: 400 })
     }
+    await assertPublicHttpUrl(url)
     const db = getDb()
     const [source] = await db.insert(newsSources).values({
       name,
@@ -31,31 +41,40 @@ export async function POST(request: Request) {
       fetchIntervalMinutes: fetchIntervalMinutes || 60,
     }).returning()
     return NextResponse.json({ data: source })
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+  } catch (error) {
+    return apiError(error)
   }
 }
 
 export async function PATCH(request: Request) {
   try {
+    await requireAdmin()
     const body = await request.json()
-    const { id, ...updates } = body
+    const { id } = body
     if (!id) return NextResponse.json({ error: "id required" }, { status: 400 })
+    const updates: Record<string, any> = { updatedAt: new Date() }
+    for (const key of EDITABLE_FIELDS) {
+      if (body[key] !== undefined) updates[key] = body[key]
+    }
+    if (updates.url) await assertPublicHttpUrl(updates.url)
     const db = getDb()
     const [source] = await db.update(newsSources)
-      .set({ ...updates, updatedAt: new Date() })
+      .set(updates)
       .where(eq(newsSources.id, id))
       .returning()
     return NextResponse.json({ data: source })
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+  } catch (error) {
+    return apiError(error)
   }
 }
 
 export async function DELETE(request: Request) {
-  const session = await auth()
-  const userId = session?.user?.id
-  if (!userId) return NextResponse.json({ error: "No autenticado" }, { status: 401 })
+  let userId: string
+  try {
+    userId = (await requireAdmin()).id
+  } catch (error) {
+    return apiError(error)
+  }
 
   const { searchParams } = new URL(request.url)
   const id = parseInt(searchParams.get("id") || "")
@@ -84,7 +103,7 @@ export async function DELETE(request: Request) {
     }
 
     return NextResponse.json({ success: true, newsDeleted })
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+  } catch (error) {
+    return apiError(error)
   }
 }

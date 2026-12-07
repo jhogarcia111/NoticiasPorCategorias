@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { getDb, subscriptionPlans } from "@noticias/database"
 import { eq } from "drizzle-orm"
+import { requireAdmin, apiError } from "@/lib/api-auth"
 
 const SEED_PLANS = [
   {
@@ -63,6 +64,7 @@ const SEED_PLANS = [
 
 export async function POST() {
   try {
+    await requireAdmin()
     const db = getDb()
 
     for (const plan of SEED_PLANS) {
@@ -80,7 +82,7 @@ export async function POST() {
     }
 
     return NextResponse.json({ message: "Planes creados exitosamente" })
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+  } catch (error) {
+    return apiError(error)
   }
 }

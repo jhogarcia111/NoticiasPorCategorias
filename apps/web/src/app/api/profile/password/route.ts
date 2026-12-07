@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server"
+import { requireUser, apiError, HttpError } from "@/lib/api-auth"
 
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL
 const SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 
 export async function POST(request: Request) {
   try {
-    const { userId, currentPassword, newPassword } = await request.json()
-    if (!userId || !currentPassword || !newPassword) {
-      return NextResponse.json({ error: "userId, currentPassword, newPassword required" }, { status: 400 })
+    const user = await requireUser()
+    const { currentPassword, newPassword } = await request.json()
+    if (!currentPassword || !newPassword) {
+      return NextResponse.json({ error: "currentPassword y newPassword son requeridos" }, { status: 400 })
     }
 
     if (newPassword.length < 6) {
@@ -17,8 +19,8 @@ export async function POST(request: Request) {
     const db = (await import("@noticias/database")).getDb()
     const { profiles } = await import("@noticias/database")
     const { eq } = await import("drizzle-orm")
-    const [profile] = await db.select().from(profiles).where(eq(profiles.id, userId)).limit(1)
-    if (!profile) return NextResponse.json({ error: "Profile not found" }, { status: 404 })
+    const [profile] = await db.select().from(profiles).where(eq(profiles.id, user.id)).limit(1)
+    if (!profile?.email) throw new HttpError(400, "Tu cuenta no tiene contraseña: inicias sesión con Google o LinkedIn")
 
     const tokenRes = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
       method: "POST",
@@ -26,7 +28,7 @@ export async function POST(request: Request) {
         "Content-Type": "application/json",
         apiKey: SUPABASE_ANON_KEY || "",
       },
-      body: JSON.stringify({ email: profile.id, password: currentPassword }),
+      body: JSON.stringify({ email: profile.email, password: currentPassword }),
     })
 
     const tokenData = await tokenRes.json()
@@ -50,7 +52,7 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json({ success: true })
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+  } catch (error) {
+    return apiError(error)
   }
 }

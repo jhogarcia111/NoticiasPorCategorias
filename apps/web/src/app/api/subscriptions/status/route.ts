@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server"
 import { getDb, subscriptions, subscriptionPlans } from "@noticias/database"
-import { eq, and, inArray } from "drizzle-orm"
+import { eq, and, desc } from "drizzle-orm"
 import { auth } from "@/lib/auth"
+import { getEntitledSubscription } from "@/lib/subscription"
 
 export async function GET() {
   try {
@@ -11,6 +12,20 @@ export async function GET() {
     }
 
     const db = getDb()
+
+    // Suscripción vigente (respeta vencimientos); si no hay, el pago pendiente más reciente.
+    const entitled = await getEntitledSubscription(session.user.id)
+    let targetId = entitled?.id
+    if (!targetId) {
+      const [pending] = await db
+        .select({ id: subscriptions.id })
+        .from(subscriptions)
+        .where(and(eq(subscriptions.userId, session.user.id), eq(subscriptions.status, "pending")))
+        .orderBy(desc(subscriptions.createdAt))
+        .limit(1)
+      targetId = pending?.id
+    }
+    if (!targetId) return NextResponse.json({ data: null })
 
     const [subscription] = await db
       .select({
@@ -33,11 +48,12 @@ export async function GET() {
       })
       .from(subscriptions)
       .leftJoin(subscriptionPlans, eq(subscriptions.planId, subscriptionPlans.id))
-      .where(and(eq(subscriptions.userId, session.user.id), inArray(subscriptions.status, ["active", "past_due", "trialing", "pending"])))
+      .where(eq(subscriptions.id, targetId))
       .limit(1)
 
     return NextResponse.json({ data: subscription || null })
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+  } catch (error) {
+    console.error("[subscriptions/status]", error)
+    return NextResponse.json({ error: "Error interno del servidor" }, { status: 500 })
   }
 }

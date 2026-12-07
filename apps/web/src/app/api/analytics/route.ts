@@ -1,16 +1,13 @@
 import { NextResponse } from "next/server"
 import { getAnalyticsDashboard } from "@/services/analytics-service"
+import { requireUser, apiError } from "@/lib/api-auth"
 
-export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url)
-  const userId = searchParams.get("userId")
-
-  if (!userId) return NextResponse.json({ error: "userId required" }, { status: 400 })
-
+export async function GET() {
   try {
-    const data = await getAnalyticsDashboard(userId)
+    const user = await requireUser()
+    const data = await getAnalyticsDashboard(user.id)
     return NextResponse.json({ data })
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+  } catch (error) {
+    return apiError(error)
   }
 }

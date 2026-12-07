@@ -164,12 +164,12 @@ export async function deleteUserNewsByCategory(userId: string, categoryId: numbe
   await db.delete(news).where(and(eq(news.userId, userId), eq(news.categoryId, categoryId)))
 }
 
-export async function getPublishedNewsIds(): Promise<number[]> {
+export async function getPublishedNewsIds(userId: string): Promise<number[]> {
   const db = getDb()
   const rows = await db
     .select({ newsId: postNews.newsId })
     .from(postNews)
     .innerJoin(scheduledPosts, eq(postNews.postId, scheduledPosts.id))
-    .where(eq(scheduledPosts.status, "published"))
+    .where(and(eq(scheduledPosts.status, "published"), eq(scheduledPosts.userId, userId)))
   return rows.map((r) => r.newsId)
 }

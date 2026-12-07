@@ -1,55 +1,39 @@
 import { NextResponse } from "next/server"
-import { getDb, subscriptionPlans, subscriptions, profiles } from "@noticias/database"
-import { eq, and, inArray } from "drizzle-orm"
-import { auth } from "@/lib/auth"
+import { getDb, subscriptionPlans, subscriptions } from "@noticias/database"
+import { eq } from "drizzle-orm"
+import { requireAdmin, apiError, HttpError } from "@/lib/api-auth"
+import { findBlockingSubscription } from "@/lib/subscription"
 
+/**
+ * Activa el plan Pro por 30 días sin pago. Solo para administradores (pruebas internas).
+ */
 export async function POST() {
   try {
-    const session = await auth()
-    if (!session?.user?.id) {
-      return NextResponse.json({ error: "No autorizado" }, { status: 401 })
-    }
-
+    const admin = await requireAdmin()
     const db = getDb()
 
-    const [existingSub] = await db
-      .select()
-      .from(subscriptions)
-      .where(and(
-        eq(subscriptions.userId, session.user.id),
-        inArray(subscriptions.status, ["active", "past_due", "trialing", "pending"])
-      ))
-      .limit(1)
-
-    if (existingSub) {
-      return NextResponse.json({ error: "Ya tienes una suscripción activa o pendiente" }, { status: 409 })
+    if (await findBlockingSubscription(admin.id)) {
+      throw new HttpError(409, "Ya tienes una suscripción activa o pendiente")
     }
 
-    const [plan] = await db
-      .select()
-      .from(subscriptionPlans)
-      .where(eq(subscriptionPlans.slug, "premium_monthly"))
-      .limit(1)
+    const [plan] = await db.select().from(subscriptionPlans).where(eq(subscriptionPlans.slug, "pro")).limit(1)
+    if (!plan) throw new HttpError(404, "No existe el plan 'pro'")
 
     const periodEnd = new Date()
     periodEnd.setDate(periodEnd.getDate() + 30)
 
     await db.insert(subscriptions).values({
-      userId: session.user.id,
-      planId: plan?.id || 1,
+      userId: admin.id,
+      planId: plan.id,
       status: "active",
       currentPeriodStart: new Date(),
       currentPeriodEnd: periodEnd,
     })
 
     return NextResponse.json({
-      data: {
-        message: "Premium activado en modo prueba por 30 días",
-        expiresAt: periodEnd.toISOString(),
-      },
+      data: { message: "Pro activado en modo prueba por 30 días", expiresAt: periodEnd.toISOString() },
     })
-  } catch (error: any) {
-    console.error("Test activate error:", error)
-    return NextResponse.json({ error: error.message }, { status: 500 })
+  } catch (error) {
+    return apiError(error)
   }
 }

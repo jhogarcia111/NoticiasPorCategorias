@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server"
+import { rateLimit, clientIp, LIMITS } from "@/lib/rate-limit"
+import { HttpError } from "@/lib/api-auth"
 import { getDb, passwordResetTokens } from "@noticias/database"
 import { eq } from "drizzle-orm"
 
@@ -7,6 +9,7 @@ const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY
 
 export async function POST(request: Request) {
   try {
+    await rateLimit(`auth:reset-password:${clientIp(request)}`, LIMITS.auth.limit, LIMITS.auth.window)
     const { token, password } = await request.json()
 
     if (!token || !password) {
@@ -74,6 +77,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ message: "Contraseña actualizada exitosamente" })
   } catch (error: any) {
+    if (error instanceof HttpError) return NextResponse.json({ error: error.message }, { status: error.status })
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
 }

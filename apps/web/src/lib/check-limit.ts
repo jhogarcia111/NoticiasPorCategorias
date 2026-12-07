@@ -1,18 +1,17 @@
-import { getDb, scheduledPosts, subscriptions, subscriptionPlans } from "@noticias/database"
+import { getDb, scheduledPosts } from "@noticias/database"
 import { eq, and, gte, sql } from "drizzle-orm"
 import { getPlanLimits } from "./plan-limits"
+import { getEntitledSubscription } from "./subscription"
+
+/** Plan vigente del usuario (respeta vencimientos). Sin suscripción vigente = plan gratis. */
+export async function getActivePlan(userId: string): Promise<{ slug: string; name: string }> {
+  const sub = await getEntitledSubscription(userId)
+  return { slug: sub?.slug || "free", name: sub?.name || "Gratis" }
+}
 
 export async function checkPostLimit(userId: string): Promise<{ allowed: boolean; used: number; limit: number; message?: string }> {
   const db = getDb()
-
-  const [sub] = await db
-    .select({ slug: subscriptionPlans.slug })
-    .from(subscriptions)
-    .leftJoin(subscriptionPlans, eq(subscriptions.planId, subscriptionPlans.id))
-    .where(and(eq(subscriptions.userId, userId), eq(subscriptions.status, "active")))
-    .limit(1)
-
-  const slug = sub?.slug || "free"
+  const { slug } = await getActivePlan(userId)
   const limits = getPlanLimits(slug)
   if (limits.postsPerMonth === Infinity) {
     return { allowed: true, used: 0, limit: Infinity }
