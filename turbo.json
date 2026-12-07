@@ -1,10 +1,18 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "globalDependencies": ["**/.env.*local"],
+  "globalDependencies": [
+    "**/.env.*local"
+  ],
   "tasks": {
     "build": {
-      "dependsOn": ["^build"],
-      "outputs": [".next/**", "!.next/cache/**", "dist/**"],
+      "dependsOn": [
+        "^build"
+      ],
+      "outputs": [
+        ".next/**",
+        "!.next/cache/**",
+        "dist/**"
+      ],
       "env": [
         "DATABASE_URL",
         "AUTH_SECRET",
@@ -25,7 +33,12 @@
         "WOMPI_PRIVATE_KEY",
         "WOMPI_EVENT_SECRET",
         "WOMPI_INTEGRITY_KEY",
-        "WOMPI_API_URL"
+        "WOMPI_API_URL",
+        "CRON_SECRET",
+        "TOKEN_ENCRYPTION_KEY",
+        "DEPLOYTRACKER_WEBHOOK_SECRET",
+        "NEXT_PUBLIC_WOMPI_PUB_KEY",
+        "WOMPI_PRIV_KEY"
       ]
     },
     "dev": {

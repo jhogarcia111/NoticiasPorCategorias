@@ -1,4 +1,19 @@
 import { NextResponse } from "next/server"
+import { rateLimit, LIMITS } from "@/lib/rate-limit"
+import { HttpError } from "@/lib/http-error"
+
+function isOwnBlobUrl(raw: string, userId: string): boolean {
+  try {
+    const url = new URL(raw)
+    return (
+      url.protocol === "https:" &&
+      url.hostname.endsWith(".blob.vercel-storage.com") &&
+      decodeURIComponent(url.pathname).startsWith(`/personal-stories/${userId}/`)
+    )
+  } catch {
+    return false
+  }
+}
 import { auth } from "@/lib/auth"
 import { getDb } from "@/lib/db"
 import { news, personalStoryMeta } from "@noticias/database"
@@ -16,11 +31,20 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "No autenticado" }, { status: 401 })
     }
 
+    await rateLimit(`ai:${userId}`, LIMITS.ai.limit, LIMITS.ai.window)
+
     const body = await request.json()
     const { audioUrl, photoUrl, categoryId, language = "es", chosenAngleId, photoCaption } = body
 
     if (!categoryId) {
       return NextResponse.json({ error: "Se requiere una categoría" }, { status: 400 })
+    }
+
+    // Solo se aceptan archivos subidos por este usuario a Vercel Blob (evita descargar URLs arbitrarias).
+    for (const fileUrl of [audioUrl, photoUrl]) {
+      if (fileUrl && !isOwnBlobUrl(fileUrl, userId)) {
+        return NextResponse.json({ error: "Archivo no válido" }, { status: 400 })
+      }
     }
 
     if (!audioUrl && !photoUrl) {
@@ -143,6 +167,7 @@ export async function POST(request: Request) {
       metaId: metaRow.id,
     })
   } catch (error: any) {
+    if (error instanceof HttpError) return NextResponse.json({ error: error.message }, { status: error.status })
     console.error("Error procesando historia personal:", error)
     return NextResponse.json(
       { error: error.message || "Error interno al procesar la historia" },

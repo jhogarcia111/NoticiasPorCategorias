@@ -21,6 +21,7 @@ export default defineConfig({
   dialect: "postgresql",
   tablesFilter: [
     "personal_story_meta",
+    "rate_limits",
   ],
   dbCredentials: {
     url: process.env.DATABASE_URL || "",

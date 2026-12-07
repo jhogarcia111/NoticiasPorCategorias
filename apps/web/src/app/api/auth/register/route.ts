@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server"
+import { rateLimit, clientIp, LIMITS } from "@/lib/rate-limit"
+import { HttpError } from "@/lib/api-auth"
 import { getDb } from "@/lib/db"
 import { profiles } from "@noticias/database"
 import { sendTemplateEmail } from "@/lib/email"
@@ -8,6 +10,7 @@ const SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPA
 
 export async function POST(request: Request) {
   try {
+    await rateLimit(`auth:register:${clientIp(request)}`, LIMITS.auth.limit, LIMITS.auth.window)
     const { email, password, username } = await request.json()
 
     if (!email || !password) {
@@ -51,6 +54,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ data: { id: data.id, email: data.email } })
   } catch (error: any) {
+    if (error instanceof HttpError) return NextResponse.json({ error: error.message }, { status: error.status })
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
 }

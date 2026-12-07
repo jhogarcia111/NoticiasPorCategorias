@@ -2,8 +2,10 @@ import { NextResponse } from "next/server"
 import { getLinkedInProfiles, getLinkedInOrganizations, saveLinkedInOrganization } from "@/services/linkedin-service"
 import { getDb, linkedinProfiles } from "@noticias/database"
 import { eq, and, ne, desc } from "drizzle-orm"
+import { requireUser, apiError, HttpError } from "@/lib/api-auth"
+import { decryptToken } from "@/lib/token-crypto"
 
-async function getPersonToken(userId: string) {
+async function getPersonProfile(userId: string) {
   const db = getDb()
   const [person] = await db
     .select()
@@ -14,51 +16,53 @@ async function getPersonToken(userId: string) {
   return person || null
 }
 
-export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url)
-  const userId = searchParams.get("userId")
-
-  if (!userId) {
-    return NextResponse.json({ error: "userId required" }, { status: 400 })
-  }
-
+export async function GET() {
   try {
-    const person = await getPersonToken(userId)
+    const user = await requireUser()
+    const person = await getPersonProfile(user.id)
     if (!person) {
       return NextResponse.json({ data: [], error: "Conecta primero tu perfil personal" })
     }
-    const orgs = await getLinkedInOrganizations(person.accessToken)
-    const existing = await getLinkedInProfiles(userId)
-    const connectedUrns = new Set(existing.map((p: any) => `urn:li:${p.profileType === "company" ? "organization" : "person"}:${p.linkedinId}`))
-    const available = orgs.filter((o: any) => !connectedUrns.has(o.urn))
-    return NextResponse.json({ data: available })
-  } catch (error: any) {
-    const status = error?.status
-    const isAuth = status === 401 || status === 403
-    return NextResponse.json({
-      data: [],
-      error: isAuth
-        ? "Tu token de LinkedIn no tiene el permiso para ver páginas. Desconecta y vuelve a conectar tu perfil personal para renovarlo con los scopes de empresa."
-        : error.message,
-    }, { status })
+    try {
+      const orgs = await getLinkedInOrganizations(decryptToken(person.accessToken))
+      const existing = await getLinkedInProfiles(user.id)
+      const connectedUrns = new Set(existing.map((p: any) => `urn:li:${p.profileType === "company" ? "organization" : "person"}:${p.linkedinId}`))
+      const available = orgs.filter((o: any) => !connectedUrns.has(o.urn))
+      return NextResponse.json({ data: available })
+    } catch (error: any) {
+      const status = error?.status
+      if (status === 401 || status === 403) {
+        return NextResponse.json({
+          data: [],
+          error: "Tu token de LinkedIn no tiene el permiso para ver páginas. Desconecta y vuelve a conectar tu perfil personal para renovarlo con los scopes de empresa.",
+        }, { status })
+      }
+      throw error
+    }
+  } catch (error) {
+    return apiError(error)
   }
 }
 
 export async function POST(request: Request) {
   try {
-    const { userId, urn, name, logoUrl } = await request.json()
-    if (!userId || !urn) {
-      return NextResponse.json({ error: "userId and urn required" }, { status: 400 })
-    }
-    const person = await getPersonToken(userId)
-    if (!person) {
-      return NextResponse.json({ error: "Conecta primero tu perfil personal" }, { status: 400 })
-    }
-    const orgId = urn.split(":").pop()
+    const user = await requireUser()
+    const { urn, name, logoUrl } = await request.json()
+    if (!urn || typeof urn !== "string") throw new HttpError(400, "urn requerido")
+
+    const person = await getPersonProfile(user.id)
+    if (!person) throw new HttpError(400, "Conecta primero tu perfil personal")
+
+    // Solo se puede conectar una página que el perfil personal administra en LinkedIn.
+    const orgs = await getLinkedInOrganizations(decryptToken(person.accessToken))
+    const org = orgs.find((o: any) => o.urn === urn)
+    if (!org) throw new HttpError(403, "No administras esa página de LinkedIn")
+
+    const orgId = urn.split(":").pop()!
     const saved = await saveLinkedInOrganization(
-      { urn, id: orgId, name: name || `Página ${orgId}`, logoUrl: logoUrl || null },
-      person,
-      userId,
+      { urn, id: orgId, name: name || org.name || `Página ${orgId}`, logoUrl: logoUrl || org.logoUrl || null },
+      { accessToken: decryptToken(person.accessToken), refreshToken: decryptToken(person.refreshToken), tokenExpiresAt: person.tokenExpiresAt },
+      user.id,
     )
 
     const { captureProfileBaseline } = await import("@/services/analytics-service")
@@ -70,7 +74,7 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json({ data: saved, baseline })
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+  } catch (error) {
+    return apiError(error)
   }
 }

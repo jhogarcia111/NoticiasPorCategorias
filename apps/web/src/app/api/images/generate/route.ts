@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server"
+import { rateLimit, LIMITS } from "@/lib/rate-limit"
+import { requireUser, HttpError } from "@/lib/api-auth"
 
 export const maxDuration = 60
 
@@ -119,6 +121,8 @@ async function generateWithStability(prompt: string): Promise<string> {
 
 export async function POST(request: Request) {
   try {
+    const user = await requireUser()
+    await rateLimit(`images:${user.id}`, LIMITS.images.limit, LIMITS.images.window)
     const { prompt, prompts } = await request.json()
     const list: string[] = Array.isArray(prompts) ? prompts : prompt ? [prompt] : []
 
@@ -156,6 +160,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ data: results })
   } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+    if (error instanceof HttpError) return NextResponse.json({ error: error.message }, { status: error.status })
+    console.error("[images/generate]", error)
+    return NextResponse.json({ error: "No se pudo generar la imagen. Intenta de nuevo." }, { status: 500 })
   }
 }

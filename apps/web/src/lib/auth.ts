@@ -2,8 +2,9 @@ import NextAuth from "next-auth"
 import type { NextAuthConfig } from "next-auth"
 import LinkedIn from "next-auth/providers/linkedin"
 import Google from "next-auth/providers/google"
-import { getDb, profiles, linkedinProfiles, subscriptions } from "@noticias/database"
-import { eq, and, inArray, sql } from "drizzle-orm"
+import { getDb, profiles, linkedinProfiles } from "@noticias/database"
+import { eq, and, sql } from "drizzle-orm"
+import { encryptToken } from "./token-crypto"
 
 export const authConfig: NextAuthConfig = {
   providers: [
@@ -28,8 +29,18 @@ export const authConfig: NextAuthConfig = {
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
       },
-      async authorize(credentials) {
+      async authorize(credentials, request) {
         if (!credentials?.email || !credentials?.password) return null
+
+        // Límite de intentos por correo y por IP (frena ataques de fuerza bruta).
+        const { rateLimit, clientIp, LIMITS } = await import("./rate-limit")
+        try {
+          const email = String(credentials.email).toLowerCase().trim()
+          await rateLimit(`auth:login:${email}`, LIMITS.auth.limit, LIMITS.auth.window)
+          if (request) await rateLimit(`auth:login-ip:${clientIp(request)}`, LIMITS.auth.limit * 3, LIMITS.auth.window)
+        } catch {
+          return null
+        }
 
         const { signInWithPassword } = await import("./supabase-auth")
         const { data, error } = await signInWithPassword(
@@ -48,15 +59,20 @@ export const authConfig: NextAuthConfig = {
     },
   ],
   callbacks: {
-    async signIn({ user, account }) {
+    async signIn({ user, account, profile: providerProfile }) {
       if (!user.email || !user.id) return true
+
+      // Con Google/LinkedIn solo se aceptan correos verificados por el proveedor:
+      // la cuenta se une por correo, así que un correo sin verificar permitiría suplantar a otro usuario.
+      if (account?.type === "oauth" || account?.type === "oidc") {
+        if ((providerProfile as any)?.email_verified === false) return "/login?error=EmailNoVerificado"
+      }
 
       const db = getDb()
       const email = user.email.toLowerCase().trim()
-      const emailPrefix = user.email.split("@")[0]
 
-      // Buscar perfil por email primero (columna canónica), luego por username.
-      // Evita duplicar cuentas cuando el mismo usuario usa Google/LinkedIn/email-password.
+      // Une cuentas SOLO por correo exacto (o por el mismo id del proveedor).
+      // Nunca por nombre visible ni por prefijo del correo: eso dejaba entrar a la cuenta de otra persona.
       let [profile] = await db
         .select()
         .from(profiles)
@@ -64,38 +80,7 @@ export const authConfig: NextAuthConfig = {
         .limit(1)
 
       if (!profile) {
-        // Fallback: username = prefijo del email (cuentas viejas sin email registrado)
-        ;[profile] = await db
-          .select()
-          .from(profiles)
-          .where(eq(profiles.username, emailPrefix))
-          .limit(1)
-      }
-
-      if (!profile && user.name) {
-        // Fallback 2: coincidencia por nombre mostrado (ej. perfiles creados por Google).
-        // Prefiere el perfil con suscripción activa; si hay varios, el más antiguo.
-        const candidates = await db
-          .select()
-          .from(profiles)
-          .where(sql`lower(trim(${profiles.username})) = ${user.name.toLowerCase().trim()}`)
-          .limit(10)
-        if (candidates.length > 0) {
-          const activeIds = new Set(
-            (
-              await db
-                .select({ userId: subscriptions.userId })
-                .from(subscriptions)
-                .where(inArray(subscriptions.status, ["active", "trialing"]))
-            ).map((row) => row.userId),
-          )
-          const withActive = candidates.filter((c) => activeIds.has(c.id))
-          const pool = withActive.length > 0 ? withActive : candidates
-          pool.sort(
-            (a, b) => (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0),
-          )
-          profile = pool[0]
-        }
+        ;[profile] = await db.select().from(profiles).where(eq(profiles.id, user.id)).limit(1)
       }
 
       let profileId = profile?.id
@@ -106,7 +91,7 @@ export const authConfig: NextAuthConfig = {
           .insert(profiles)
           .values({
             id: user.id,
-            username: user.name || emailPrefix,
+            username: user.name || email.split("@")[0],
             email,
             role: "user",
           })
@@ -141,8 +126,8 @@ export const authConfig: NextAuthConfig = {
           await db
             .update(linkedinProfiles)
             .set({
-              accessToken: account.access_token,
-              refreshToken: account.refresh_token,
+              accessToken: encryptToken(account.access_token),
+              refreshToken: encryptToken(account.refresh_token),
               tokenExpiresAt: account.expires_at ? new Date(account.expires_at * 1000) : null,
               linkedinId,
               isActive: true,
@@ -154,8 +139,8 @@ export const authConfig: NextAuthConfig = {
             userId: profileId,
             linkedinId,
             firstName: user.name,
-            accessToken: account.access_token,
-            refreshToken: account.refresh_token,
+            accessToken: encryptToken(account.access_token),
+            refreshToken: encryptToken(account.refresh_token),
             tokenExpiresAt: account.expires_at ? new Date(account.expires_at * 1000) : null,
             isActive: true,
             isPrimary: true,
@@ -180,15 +165,8 @@ export const authConfig: NextAuthConfig = {
           session.user.role = profile.role ?? "user"
         }
 
-        const [sub] = await db
-          .select({ status: subscriptions.status })
-          .from(subscriptions)
-          .where(and(
-            eq(subscriptions.userId, token.sub),
-            inArray(subscriptions.status, ["active", "trialing"]),
-          ))
-          .limit(1)
-
+        const { getEntitledSubscription } = await import("./subscription")
+        const sub = await getEntitledSubscription(token.sub)
         session.user.subscriptionStatus = sub?.status ?? null
       }
       return session

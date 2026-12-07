@@ -7,6 +7,7 @@ import {
   linkedinProfiles,
 } from "@noticias/database"
 import { eq, and, desc, lt, asc, gte } from "drizzle-orm"
+import { decryptToken } from "@/lib/token-crypto"
 
 export const SNAPSHOT_DAYS = [1, 3, 7, 14, 30]
 
@@ -49,7 +50,7 @@ async function fetchNetworkSizeFromLinkedIn(profile: any) {
     }
     const resp = await fetch(url, {
       headers: {
-        Authorization: `Bearer ${profile.accessToken}`,
+        Authorization: `Bearer ${decryptToken(profile.accessToken)}`,
         "X-Restli-Protocol-Version": "2.0.0",
       },
       signal: controller.signal,
@@ -166,7 +167,7 @@ export async function fetchPostMetricsFromLinkedIn(
         `https://api.linkedin.com/v2/organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=${orgUrn}&shares=List(${linkedinPostId})`,
         {
           headers: {
-            Authorization: `Bearer ${profile.accessToken}`,
+            Authorization: `Bearer ${decryptToken(profile.accessToken)}`,
             "X-Restli-Protocol-Version": "2.0.0",
           },
           signal: controller.signal,
@@ -201,7 +202,7 @@ export async function fetchPostMetricsFromLinkedIn(
       `https://api.linkedin.com/v2/ugcPosts/${linkedinPostId}?projection=(id,totalShareStatistics)`,
       {
         headers: {
-          Authorization: `Bearer ${profile.accessToken}`,
+          Authorization: `Bearer ${decryptToken(profile.accessToken)}`,
           "X-Restli-Protocol-Version": "2.0.0",
         },
         signal: controller.signal,

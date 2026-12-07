@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server"
+import { rateLimit, clientIp, LIMITS } from "@/lib/rate-limit"
+import { HttpError } from "@/lib/api-auth"
 import { getDb, passwordResetTokens } from "@noticias/database"
 import crypto from "crypto"
 import { sendTemplateEmail } from "@/lib/email"
 
 export async function POST(request: Request) {
   try {
+    await rateLimit(`auth:forgot-password:${clientIp(request)}`, LIMITS.auth.limit, LIMITS.auth.window)
     const { email } = await request.json()
 
     if (!email) {
@@ -29,6 +32,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ message: "Si el email existe, recibirás un enlace de recuperación" })
   } catch (error: any) {
+    if (error instanceof HttpError) return NextResponse.json({ error: error.message }, { status: error.status })
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
 }

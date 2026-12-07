@@ -1,3 +1,4 @@
+import { safeFetch } from "@/lib/safe-url"
 import type { StandardArticleContext } from "./types"
 
 const MAX_CONTENT_CHARS = 6000
@@ -54,15 +55,15 @@ export async function scrapeUrlContent(url: string): Promise<StandardArticleCont
     throw new Error("URL inválida. Verifica el enlace e inténtalo de nuevo.")
   }
 
-  const res = await fetch(parsed.toString(), {
+  // safeFetch bloquea direcciones internas (SSRF) en la URL y en cada redirección.
+  const { res, finalUrl: fetchedUrl } = await safeFetch(parsed.toString(), {
     headers: { "User-Agent": "Mozilla/5.0 (compatible; NewsCurationBot/1.0; +https://noticiasporcategorias.app)" },
-    redirect: "follow",
     signal: AbortSignal.timeout(25000),
   })
   if (!res.ok) throw new Error(`No se pudo acceder a la URL (HTTP ${res.status})`)
 
   const contentType = res.headers.get("content-type") || ""
-  const finalUrl = res.url || parsed.toString()
+  const finalUrl = fetchedUrl
 
   if (contentType.includes("application/json") || parsed.hostname.includes("api.")) {
     const data = await res.json()

@@ -108,8 +108,6 @@ export function SubscriptionManager({ user }: { user: Session["user"] }) {
       if (data.checkoutUrl) {
         window.open(data.checkoutUrl, "_blank")
         setTimeout(() => refetchSub(), 5000)
-      } else if (data.testMode) {
-        alert(data.hint || "Wompi no configurado. Usa modo prueba.")
       }
     },
     onError: (err: Error) => {
@@ -294,9 +292,11 @@ export function SubscriptionManager({ user }: { user: Session["user"] }) {
                 {checkoutMutation.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Gem className="h-4 w-4 mr-2" />}
                 Pagar con Wompi · $10,000/mes
               </Button>
-              <Button variant="outline" size="sm" className="w-full text-xs" onClick={() => testActivateMutation.mutate()} disabled={testActivateMutation.isPending}>
-                {testActivateMutation.isPending ? "Activando..." : "Modo prueba (sin pago)"}
-              </Button>
+              {user?.role === "admin" && (
+                <Button variant="outline" size="sm" className="w-full text-xs" onClick={() => testActivateMutation.mutate()} disabled={testActivateMutation.isPending}>
+                  {testActivateMutation.isPending ? "Activando..." : "Modo prueba (solo admin, sin pago)"}
+                </Button>
+              )}
             </CardFooter>
           </Card>
         )}
